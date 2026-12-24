@@ -2,17 +2,17 @@
 
 ## 1. OpenDID Introduction
 
-This guide sets up the OpenDID 3.0 integration environment with Orchestrator. Orchestrator controls TA, Issuer, Verifier, API Gateway, CA, Wallet, Proxy, Demo, and the selected ledger backend. The integrated release is 3.0.0.0; server build artifacts use 3.0.0.
+This guide sets up the OpenDID 3.0 integration environment with Orchestrator. Orchestrator controls TA, Issuer, Verifier, API Gateway, CA, Wallet, Proxy, Demo, and the selected ledger backend. The integrated release is 3.0.0.0. Server build artifacts use 3.0.0.
 
-The Proxy server relays the OpenDID VC issuance and revocation path between the Holder app and Issuer instead of TA. It is a service, not an entity, and has no wallet or DID registration step. OID4VCI is an additional Issuer issuance path with its own endpoints and credential offer flow.
+Proxy relays OpenDID VC issuance and revocation between the Holder app and Issuer. It requires no entity registration, wallet, or DID. OID4VCI is an additional Issuer issuance path with its own endpoints and credential offer flow.
 
 ## 2. Installation Overview
 
-1. Prepare Java, Node.js, Git, Docker, and disk space.
+1. Prepare Java, Node.js, Git, Docker, Compose, Bash, and disk space.
 2. Check out the Orchestrator source and build or obtain each 3.0.0 server JAR.
-3. Configure the repository backend and database, then start Orchestrator.
-4. Register the actual entities, start services, and configure Issuer and Verifier.
-5. Run the OpenDID and OID4VCI integration checks.
+3. Start Orchestrator, choose a ledger, then start PostgreSQL and the ledger service.
+4. Check service configuration, register the entities, then configure Issuer, TA trust lists, and Verifier.
+5. Run the OpenDID, OID4VCI, and OID4VP integration checks.
 
 ## 3. System Requirements
 
@@ -20,94 +20,72 @@ See [System Requirements](./OpenDID_System_Requirements.md). Confirm ports 9001,
 
 ## 4. Prerequisites
 
-Install Git, Java 21, Node.js 22.12.0, and Docker. Check out `release/QA-v3.0.0` in Orchestrator and every participating server repository, including Proxy. Check each repository's own installation guide for its database, configuration, and credential prerequisites.
+Install Git, Java 21, Node.js 22.12.0, Docker, Compose, and Bash. Run the preflight checks in [System requirements](./OpenDID_System_Requirements.md). Check each module’s target version in the [QA plan](./QA-PLAN-V3.0.0.0.md#scope-and-versions).
 
 ## 5. Installation and Registration
 
 ### 5.1. Orchestrator source and server artifacts
 
 ```bash
-git clone https://github.com/OmniOneID/did-orchestrator-server.git
-cd did-orchestrator-server/source/did-orchestrator-server
+git clone --branch release/QA-v3.0.0 https://github.com/OmniOneID/did-orchestrator-server.git
+cd did-orchestrator-server
+git checkout --detach 40d6709730126832e1aa7bccb9c4da1951a702cf
+cd source/did-orchestrator-server
 ./gradlew build
 ```
 
-The `download.sh` script reads JAR assets from GitHub Releases tagged `V3.0.0`. Use `bash download.sh 3.0.0` **only after** those assets have been published. For current 3.0 integration testing, build the participating servers from source and place their `*-3.0.0.jar` files in the matching `jars/API`, `jars/CA`, `jars/Demo`, `jars/Issuer`, `jars/LSS`, `jars/Proxy`, `jars/TA`, `jars/Verifier`, and `jars/Wallet` directories. The file names must match `configs/application.yml`. Do not copy local wallet, DID, password, or database files into source control.
+If the branch has been deleted, follow [section 4.1 of the manual guide](./OpenDID_Installation_Guide-V3.0.0.0.md#41-source-and-version) to fetch the commit above. Run the remaining commands from `source/did-orchestrator-server`, which contains `configs/application.yml`.
 
-### 5.2. PostgreSQL and ledger backend
+Build the nine servers using [section 5.1 of the manual guide](./OpenDID_Installation_Guide-V3.0.0.0.md#51-build-and-run-each-server). Place each executable `*-3.0.0.jar` in its directory under `jars/` — `API`, `CA`, `Demo`, `Issuer`, `LSS`, `Proxy`, `TA`, `Verifier`, or `Wallet`. Check the file names against `configs/application.yml`. Use `bash download.sh 3.0.0` in place of this step only when all nine `V3.0.0` releases, including API Gateway and Proxy, provide their JARs.
 
-Start PostgreSQL using the Orchestrator control or the supplied Docker scripts. Select Hyperledger Besu or Ledger Service in the Orchestrator UI. Configure the backend required by your environment before registering entities. The default PostgreSQL port in `configs/application.yml` is 5430; Ledger Service uses 8098 when selected.
+**Linux and WSL2 compatibility** — If `/bin/sh` runs `dash`, the Bash arrays in the configuration script cause generation to fail. Before starting the selected ledger, replace the final call to `easy-adoption-injector.sh` in its local `start.sh` with the corresponding line below. Keep the other commands intact.
 
-### 5.3. Start Orchestrator
+| File | Configuration script invocation |
+| --- | --- |
+| `shells/LSS/start.sh` | `bash "$SCRIPT_DIR/easy-adoption-injector.sh" "$SERVER_IP"` |
+| `shells/Besu/start.sh` | `bash easy-adoption-injector.sh "$SERVER_IP"` |
 
-Run the built Orchestrator JAR or the Gradle `bootRun` task from the source directory, then open `http://localhost:9001`. Confirm the configuration shows 3.0.0 JAR names and Proxy on port 8097. Refer to the [Orchestrator manual](https://github.com/OmniOneID/did-orchestrator-server/blob/release/QA-v3.0.0/docs/manual/orchestrator_manual.md) for UI controls.
+Keep wallet, DID, password, API key, and database files out of source control. Starting the ledger regenerates the seven service configurations listed in section 5.3. Back up custom settings before restarting an existing environment.
+
+### 5.2. Start Orchestrator
+
+```bash
+./gradlew bootRun
+```
+
+Open `http://localhost:9001`. On first access, choose Hyperledger Besu or Ledger Service (LSS). In Configuration, confirm server JAR version 3.0.0 and Proxy port 8097. See the [Orchestrator manual](https://github.com/OmniOneID/did-orchestrator-server/blob/40d6709730126832e1aa7bccb9c4da1951a702cf/docs/manual/orchestrator_manual.md) for the controls.
+
+### 5.3. Start PostgreSQL and the ledger
+
+1. Under Dashboard → Repositories, start PostgreSQL (default `5430`). Check for the `tas`, `issuer`, `verifier`, `cas`, and `wallet` databases. LSS also requires the `lss` database.
+2. Start Besu or LSS (default `8098` for LSS). Check for a generated `application.yml` in each of `TA`, `Issuer`, `Verifier`, `CA`, `Wallet`, `API`, and `Demo` under `jars/`. Verify the selected profiles and service addresses. If a file is missing or empty, check the Bash invocation in section 5.1 and the ledger logs before starting services.
+3. Proxy uses a separate `jars/Proxy/application.yml`. Verify that `issuer.url` (default `http://localhost:8091`) points to an Issuer reachable from Proxy. Compare the seven generated files with your backups and reapply the required overrides.
+4. With LSS, configure callers before enabling key validation as described in [section 4.3 of the manual guide](./OpenDID_Installation_Guide-V3.0.0.0.md#43-lss-api-key). If you supply API Gateway settings in an external file, check `lss.api-key` in `jars/API/application.yml` as well.
 
 ![Orchestrator dashboard with Proxy running](./images/orchestrator-proxy-running-v3.jpg)
 
 ### 5.4. Register entities and start services
 
-Create wallets and DID Documents only for entities that require them. Proxy must not appear in entity generation or `/entities`. Register TA, Issuer, Verifier, CA, and Wallet according to their server guides; start API Gateway and Demo as required. Start Proxy as a normal service and confirm its health and log view. Check that Issuer is reachable from Proxy.
+Follow [section 5.2 of the manual guide](./OpenDID_Installation_Guide-V3.0.0.0.md#52-entity-registration-sequence). Start and register TA first. Check API Gateway connectivity to the ledger, then start and register Issuer, Verifier, CA, and Wallet in order. Generate wallets and DID Documents only for entities that need them. Start Proxy and Demo as services. Check that Proxy is absent from `/entities` and has no wallet or DID controls. Verify connectivity to Issuer in the status view and logs.
 
 ## 6. Admin Configuration
 
-Follow the V2 sequence: TA → Issuer → Verifier. Complete each Admin Console's first-login change and entity registration before these menus appear. For baseline OpenDID KYC, VC schema, issue profile, and VP policy setup, use the server admin guides. This section explains the OID4VCI and OID4VP screens added in 3.0 and their configuration order.
+Change the password at first login and complete entity registration in each Admin Console. Follow the [server admin guides](./OpenDID_Documentation_Hub.md#server-documentation) for KYC, VC schemas, issue profiles, and OpenDID VP policies.
 
-The example screens come from the 3.0 server admin guides. The live captures were taken from fresh local databases on 2026-11-10 at a consistent width of 1290 pixels. TA, Issuer, and Verifier registration and the admin settings below are complete; actual credential issuance and presentation submission require separate verification.
+1. In **Issuer**, configure Metadata, Credential Configurations, and Client Settings.
+2. For user-initiated Webview issuance, request List Provider registration in **Issuer**, then approve the request in **TA**.
+3. For mdoc verification, load the public Issuer Metadata in **TA** and select allowed `docType` values.
+4. In **Verifier**, configure Configuration, DCQL Scope, and Policy.
 
-### 6.1. TA Admin — trust lists
+The examples combine 3.0 admin guide screenshots and captures from fresh local databases on 2026-11-10. Ports 8190, 8191, and 8192 belong to that environment. Use addresses reachable by your servers and wallet. After setup, verify actual issuance and presentation in section 7.
 
-#### 6.1.1. OID4VCI Credential Issuers
+### 6.1. Issuer Admin — OID4VCI issuance
 
-This list is where TA approves trusted OID4VCI issuers. When Issuer submits a List Provider registration request, TA receives a `REQUESTED` entry. Check the Issuer Metadata and user initiation URIs before approving it as `ACTIVE`. TA does not create the request in this screen.
+After entity registration, configure Metadata → Credential Configurations → Client Settings. Add List Provider registration only for user-initiated Webview issuance. Follow the [Issuer Admin guide](https://github.com/OmniOneID/did-issuer-server/blob/V3.0.0/docs/admin/OpenDID_IssuerAdmin_Operation_Guide.md) for VC schemas and issue profiles.
 
-| Screen item | Purpose |
-| --- | --- |
-| Credential Issuer | Identifier of the requesting issuer; `did:omn:issuer` in the capture environment. |
-| Credential Issuer Metadata URI | Address where Wallet and List Provider retrieve issuer information. |
-| User Initiation URI | Address where the user starts issuance. |
-| Current Status / Status History | Current approval state and its change history. |
+#### 6.1.1. Issuer Metadata
 
-<img src="./images/ta-oid4vci-issuer-detail.png" width="800" alt="TA OID4VCI issuer status example"/>
-
-- Example issuer detail showing where to check status and status history.
-
-<img src="./images/ta-oid4vci-issuers-live.jpg" width="800" alt="Live TA OID4VCI issuer list before registration"/>
-
-- The list before Issuer submits a request; no issuer row is present.
-
-<img src="./images/ta-oid4vci-issuer-active-live.jpg" width="800" alt="Live TA OID4VCI issuer ACTIVE detail"/>
-
-- TA approval result: current status and history show ACTIVE.
-
-#### 6.1.2. mDoc Trusted Issuers
-
-Register an issuer to trust for mdoc verification and select its allowed document types. Select a registered Issuer, load docTypes from its Metadata, and choose the types to allow. The capture environment allows `org.omnione.opendid.doc`.
-
-| Screen item | Purpose |
-| --- | --- |
-| Issuer / DID | Issuer entity and DID to trust. |
-| Issuer metadata URL / Load docTypes | Load the mdoc types declared in Issuer Metadata. |
-| docTypes / Current Status | Allowed document types and registration state. |
-
-<img src="./images/ta-mdoc-edit-live.jpg" width="800" alt="TA mdoc trusted issuer docType edit screen"/>
-
-- The registered Issuer Metadata was loaded and `org.omnione.opendid.doc` was allowed.
-
-<img src="./images/ta-mdoc-register-live.jpg" width="800" alt="Live TA mdoc trusted issuer form before enrollment"/>
-
-- The mdoc trusted issuer form before selecting an Issuer and docType.
-
-<img src="./images/ta-mdoc-issuer-active-live.jpg" width="800" alt="Live TA mdoc trusted issuer ACTIVE detail"/>
-
-- Registered mdoc trusted issuer detail showing the allowed docType and ACTIVE status.
-
-### 6.2. Issuer Admin — OID4VCI issuance
-
-After Issuer entity registration, check Metadata → Credential Configurations → Client Settings → List Provider in order. For the VC schema and issue profile used by actual issuance, follow the [Issuer Admin guide](https://github.com/OmniOneID/did-issuer-server/blob/release/QA-v3.0.0/docs/admin/OpenDID_IssuerAdmin_Operation_Guide.md).
-
-#### 6.2.1. Issuer Metadata
-
-Configure the public issuer URL and issuance endpoints delivered to Wallets. Changing the Credential Issuer base URL affects the endpoints in public Metadata, so check that Wallets can reach it.
+Select **EDIT** to review the Credential Issuer base URL, Authorization Servers, and request and response encryption settings. Save your changes. The Credential Offer, Credential, Nonce, Revocation, Deferred, and Notification endpoints are **read-only** values derived from the base URL. Fetch `/.well-known/openid-credential-issuer` and check that the wallet can reach the published addresses.
 
 | Screen item | Purpose |
 | --- | --- |
@@ -128,14 +106,14 @@ Configure the public issuer URL and issuance endpoints delivered to Wallets. Cha
 
 - Lower view showing Credential, Nonce, and other endpoints on port 8191.
 
-#### 6.2.2. Credential Configurations
+#### 6.1.2. Credential Configurations
 
 Register the credential format and Metadata exposed to Wallets. The capture example saves `CaptureMdocPID` as `mso_mdoc-did` with doctype `org.omnione.opendid.doc`. Registered configurations are assembled into `credential_configurations_supported` when public Issuer Metadata is retrieved.
 
 | Screen item | Purpose |
 | --- | --- |
 | Configuration ID / Format | Identifier of the issuance configuration and credential format. |
-| Identifiers (SDK) | Value used by the SDK to identify the credential; `mDocPID` in this example. |
+| Identifiers (SDK) | Value used by the SDK to identify the credential (`mDocPID` in this example). |
 | Document type (doctype) / Display name | Actual mdoc document type and name shown to Wallet users. |
 | Scope / Cryptographic binding methods | Optional scope used to request it and supported key binding methods. |
 | Claims | Claim paths, display labels, required flags, and value types. |
@@ -160,7 +138,7 @@ Register the credential format and Metadata exposed to Wallets. The capture exam
 
 - Saved detail lower view showing `org.omnione.opendid.doc` and the given_name claim.
 
-#### 6.2.3. Client Settings
+#### 6.1.3. Client Settings
 
 Review common and platform-specific clients used for OID4VCI authorization. A Redirect URI returns the user to the app after authorization and must match the URI registered by that app. The captures show existing settings, not a newly created client.
 
@@ -186,13 +164,13 @@ Review common and platform-specific clients used for OID4VCI authorization. A Re
 
 - OpenDID Android and iOS Client settings in the lower section.
 
-#### 6.2.4. List Provider
+#### 6.1.4. List Provider
 
-Submit the issuer information used for user-initiated Webview issuance to TA's List Provider. In the capture environment, the default TA port 8090 was changed to capture TA port 8190 before requesting registration. `REQUESTED` on this Issuer screen is the state saved at request time. Check the current state after TA approval in TA Admin's OID4VCI Credential Issuers detail.
+Request registration only for user-initiated Webview issuance. **List Provider URL** is read-only. Set `list.url` to the TA base URL in Issuer’s `src/main/resources/config/application.yml` or external configuration. With Orchestrator, override it in `jars/Issuer/application.yml`. Restart Issuer after a change, check the displayed address and Metadata URI, then submit the request.
 
 | Screen item | Purpose |
 | --- | --- |
-| List Provider URL | TA List Provider address receiving the registration request. |
+| List Provider URL | Read-only TA address from Issuer’s `list.url` setting. |
 | Credential Issuer | Issuer identifier loaded from its DID. |
 | Credential Issuer Metadata URI / User Initiation URI | Issuer information and issuance start addresses. |
 | Registration Status / Refresh | Saved request-time state and reload of Issuer registration information. |
@@ -203,15 +181,62 @@ Submit the issuer information used for user-initiated Webview issuance to TA's L
 
 <img src="./images/issuer-oid4vci-list-provider-live.jpg" width="800" alt="Live Issuer List Provider form before enrollment"/>
 
-- Initial form: replace the default TA URL on port 8090 with the capture TA URL.
+- Before registration, the default TA address is `http://127.0.0.1:8090`. The capture environment used port 8190 in `list.url`.
 
 <img src="./images/issuer-oid4vci-list-provider-requested-live.jpg" width="800" alt="Live Issuer List Provider page still showing REQUESTED after TA approval"/>
 
-- Issuer still shows REQUESTED after TA approval; the TA detail shows the approved state.
+- Issuer retains the `REQUESTED` status saved at submission. Check the current status in TA Admin → OID4VCI Credential Issuers after approval.
+
+### 6.2. TA Admin — trust lists
+
+#### 6.2.1. OID4VCI Credential Issuers
+
+For user-initiated Webview issuance, Issuer submits a List Provider registration request. When a `REQUESTED` entry appears, check the Issuer Metadata URI and user initiation URI and approve the entry as `ACTIVE`. If the list is empty, check the request and TA address in [section 6.1.4](#614-list-provider).
+
+| Screen item | Purpose |
+| --- | --- |
+| Credential Issuer | Identifier of the requesting issuer (`did:omn:issuer` in the capture environment). |
+| Credential Issuer Metadata URI | Address where Wallet and List Provider retrieve issuer information. |
+| User Initiation URI | Address where the user starts issuance. |
+| Current Status / Status History | Current approval state and its change history. |
+
+<img src="./images/ta-oid4vci-issuer-detail.png" width="800" alt="TA OID4VCI issuer status example"/>
+
+- Example issuer detail showing where to check status and status history.
+
+<img src="./images/ta-oid4vci-issuers-live.jpg" width="800" alt="Live TA OID4VCI issuer list before registration"/>
+
+- The list is empty before Issuer submits a request.
+
+<img src="./images/ta-oid4vci-issuer-active-live.jpg" width="800" alt="Live TA OID4VCI issuer ACTIVE detail"/>
+
+- TA approval result: current status and history show ACTIVE.
+
+#### 6.2.2. mDoc Trusted Issuers
+
+For mdoc verification, select the registered Issuer. Check that the mdoc configuration saved in [section 6.1.2](#612-credential-configurations) appears in the public metadata. Select **Load docTypes** and allow only the types you require. The capture environment allowed `org.omnione.opendid.doc`.
+
+| Screen item | Purpose |
+| --- | --- |
+| Issuer / DID | Issuer entity and DID to trust. |
+| Issuer metadata URL / Load docTypes | Load the mdoc types declared in Issuer Metadata. |
+| docTypes / Current Status | Allowed document types and registration state. |
+
+<img src="./images/ta-mdoc-edit-live.jpg" width="800" alt="TA mdoc trusted issuer docType edit screen"/>
+
+- The registered Issuer Metadata was loaded and `org.omnione.opendid.doc` was allowed.
+
+<img src="./images/ta-mdoc-register-live.jpg" width="800" alt="Live TA mdoc trusted issuer form before enrollment"/>
+
+- The mdoc trusted issuer form before selecting an Issuer and docType.
+
+<img src="./images/ta-mdoc-issuer-active-live.jpg" width="800" alt="Live TA mdoc trusted issuer ACTIVE detail"/>
+
+- Registered mdoc trusted issuer detail showing the allowed docType and ACTIVE status.
 
 ### 6.3. Verifier Admin — OID4VP verification
 
-After Verifier entity registration, configure Configuration → DCQL Scope Management → Policy Management. For baseline OpenDID VP policies, follow the [Verifier Admin guide](https://github.com/OmniOneID/did-verifier-server/blob/release/QA-v3.0.0/docs/admin/OpenDID_VerifierAdmin_Operation_Guide.md).
+After Verifier entity registration, configure Configuration → DCQL Scope Management → Policy Management. For baseline OpenDID VP policies, follow the [Verifier Admin guide](https://github.com/OmniOneID/did-verifier-server/blob/V3.0.0/docs/admin/OpenDID_VerifierAdmin_Operation_Guide.md).
 
 #### 6.3.1. Configuration
 
@@ -283,7 +308,7 @@ An OID4VP Policy links to one previously registered DCQL Scope. When verificatio
 | Screen item | Purpose |
 | --- | --- |
 | Policy Title | Name that identifies the verification policy. |
-| Scope | DCQL Scope used by the Policy; select an enabled Scope during registration. |
+| Scope | DCQL Scope used by the Policy. Select an enabled Scope during registration. |
 | Policy ID | Identifier assigned automatically when saved. |
 
 <img src="./images/verifier-oid4vp-policy-register.png" width="800" alt="Verifier OID4VP Policy registration example"/>
@@ -302,13 +327,13 @@ An OID4VP Policy links to one previously registered DCQL Scope. When verificatio
 
 - Policy detail showing its title and linked DCQL scope.
 
-Configure Demo URLs and test data using the [Demo guide](https://github.com/OmniOneID/did-demo-server/blob/release/QA-v3.0.0/docs/installation/OpenDID_DemoServer_InstallationAndOperation_Guide.md). Record actual credential issuance and presentation results separately against the [QA plan](./QA-PLAN-V3.0.0.0.md).
+Configure Demo URLs and test data using the [Demo guide](https://github.com/OmniOneID/did-demo-server/blob/V3.0.0/docs/installation/OpenDID_DemoServer_InstallationAndOperation_Guide.md). Record actual credential issuance and presentation results separately against the [QA plan](./QA-PLAN-V3.0.0.0.md).
 
 ## 7. OpenDID Test Guide
 
 1. Verify all selected services are healthy in Orchestrator and that Proxy has no wallet/DID generation controls.
 2. Complete Holder registration, then run an OpenDID VC issuance through **Holder app → Proxy → Issuer**. Verify the offer/profile, issuance, and completion responses. Confirm TA is not the relay for this issuance path.
-3. Run an OID4VCI issuance from Issuer: read Issuer Metadata, obtain a Credential Offer, complete either Pre-Authorized Code or Authorization Code, submit Holder proof, and retrieve the credential. Use a compatible OID4VCI wallet and the [Demo guide](https://github.com/OmniOneID/did-demo-server/blob/release/QA-v3.0.0/docs/installation/OpenDID_DemoServer_InstallationAndOperation_Guide.md).
+3. Run an OID4VCI issuance from Issuer: read Issuer Metadata, obtain a Credential Offer, complete either Pre-Authorized Code or Authorization Code, submit Holder proof, and retrieve the credential. Use a compatible OID4VCI wallet and the [Demo guide](https://github.com/OmniOneID/did-demo-server/blob/V3.0.0/docs/installation/OpenDID_DemoServer_InstallationAndOperation_Guide.md).
 4. Check the Credential Status List and, where configured, the OpenDID Holder-signed revocation extension. Verify invalid or reused nonce/proof requests are rejected.
 5. Submit an OpenDID VP and, separately, an OID4VP presentation to Verifier. Check supported SD-JWT VC and mdoc paths.
 
